@@ -12,7 +12,7 @@ class KubeLinterScanner(Scanner):
         return [
             "kube-linter", "lint", str(target), "--format", "json",
             # Probe checks are off by default in KubeLinter; enable them so they can vote.
-            "--include", "no-liveness-probe,no-readiness-probe",
+            "--include", "no-liveness-probe,no-readiness-probe,use-namespace",
         ]
 
     def parse(self, stdout: str) -> list[Finding]:

@@ -24,7 +24,7 @@ def sample_findings():
         finding("checkov", "CKV_K8S_31"),                    # seccomp, checkov only
         finding("checkov", "CKV_K8S_10"),                    # cpu request
         finding("kubelinter", "unset-cpu-requirements"),     # cpu request
-        finding("checkov", "CKV_K8S_21"),                    # unmapped
+        finding("checkov", "CKV2_K8S_6"),                    # unmapped
     ]
 
 
@@ -68,9 +68,16 @@ def test_non_workload_ignored():
 def test_bad_yaml_returns_empty():
     assert workload_resources(b"kind: [unclosed") == set()
 
+def test_pass_rate_and_counts():
+    res = assess(sample_findings(), load_concepts(), TOOLS, EVALUATED)[RES]
+    counts = res["counts"]
+    assert counts["pass"] + counts["fail"] + counts["disagree"] == counts["total"]
+    assert res["pass_rate"] == round(counts["pass"] / counts["total"], 2)
+    assert counts["fail"] > 0
 
 if __name__ == "__main__":
     test_statuses_and_score()
+    test_pass_rate_and_counts()
     test_errored_tool_cannot_vote()
     test_unevaluated_resource_is_not_scored()
     test_workload_keys_from_sample()

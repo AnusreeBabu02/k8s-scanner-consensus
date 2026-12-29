@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: web
+  namespace: web
 spec:
   replicas: 1
   selector:
@@ -12,10 +13,18 @@ spec:
       labels:
         app: web
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: web
           # Unprivileged nginx: runs as UID 101 and listens on 8080.
-          image: nginxinc/nginx-unprivileged:1.27-alpine
+          # nginxinc/nginx-unprivileged:1.27-alpine
+          image: nginxinc/nginx-unprivileged@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
+          imagePullPolicy: Always
           ports:
             - containerPort: 8080
           securityContext:

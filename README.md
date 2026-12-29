@@ -1,24 +1,112 @@
 # K8s Scanner Consensus
 
-Phase 2: scanner outputs are normalized to a shared resource key (`Kind/namespace/name`), mapped to hardening concepts in `rules/concepts.yaml`, and compared per resource.
+Runs several Kubernetes security scanners on one manifest, maps their rules to shared hardening concepts, and reports where the tools agree and disagree. It also flags hardening fixes that may break the app, validates the schema, and exports a hardened copy of the manifest.
 
-## Consensus
+## Endpoints
 
-For each concept, a tool votes only if it has at least one rule mapped to that concept and ran successfully. Statuses:
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/scan` | Runs Checkov and KubeLinter, the consensus step, breakage heuristics, and schema validation |
+| POST | `/export` | Returns a hardened copy of the manifest and the list of changes made |
+| GET | `/health` | Returns `{"status": "ok"}` |
 
-- `agree-fail`: every covering tool flagged the resource
-- `agree-pass`: no covering tool flagged it
-- `disagree`: some covering tools flagged it and others did not
-- `single-tool-fail` / `single-tool-pass`: only one tool can check this concept
+Upload a `.yaml` or `.yml` file as the `manifest` field:
 
-`consensus_score` is the share of multi-tool concepts where the tools agree (0 to 1), or `null` if no concept has two tools.
+    curl -F "manifest=@samples/vulnerable.yaml" http://localhost:8000/scan
+    curl -F "manifest=@samples/vulnerable.yaml" http://localhost:8000/export
 
-## Run
+On Windows PowerShell, use `curl.exe`.
+
+## Running it
 
     docker build -t k8s-consensus .
     docker run --rm -p 8000:8000 k8s-consensus
-    curl -F "manifest=@samples/vulnerable.yaml" http://localhost:8000/scan
 
-Tests (outside Docker, needs `pip install -r requirements.txt`):
+The container downloads Kubernetes schemas from GitHub when validating, so it needs internet access.
 
-    PYTHONPATH=. python3 tests/test_consensus.py
+## Output
+
+`/scan` returns:
+
+- **`scanners`**: each tool's status and raw findings.
+- **`findings`**: all findings, each tagged with its hardening concept when one is mapped.
+- **`by_resource`**: findings grouped by resource key (`Kind/namespace/name`).
+- **`consensus`**: per-resource results, described below.
+- **`breakage`**: heuristic warnings about fixes that may break the app.
+- **`validation`**: the schema check from kubeconform.
+
+## Consensus and pass rate
+
+Each resource gets two numbers. They measure different things.
+
+- **`consensus_score`** measures agreement. It's the share of concepts that two tools both check where the tools reach the same verdict, whether that verdict is pass or fail. A file where both tools agree it's insecure can still score 1.0.
+- **`pass_rate`** measures hardening. It's the share of all checked concepts that pass. Use this one to judge how hardened a file is.
+
+Each concept gets one status:
+
+- `agree-pass` / `agree-fail`: both tools reached the same verdict.
+- `disagree`: one tool flagged the resource and the other didn't. This often reflects a real difference between the tools. See the note in `rules/concepts.yaml` for `drop-capabilities`.
+- `single-tool-pass` / `single-tool-fail`: only one tool checks this concept. These count toward `pass_rate` but not `consensus_score`.
+
+A tool only votes on a concept if it has at least one rule mapped to it and ran successfully. A resource is only scored if it appears in the manifest as a workload (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob, or Pod).
+
+## Concept mapping
+
+`rules/concepts.yaml` maps each scanner's rule IDs to shared concepts. To add a check, add the rule ID under the right concept, or add a new concept. Rule IDs were checked against Checkov 3.2 and KubeLinter 0.7.0 output.
+
+## Breakage heuristics
+
+`app/breakage.py` flags two things that often break an app when a fix is applied:
+
+- **No writable scratch path** when `readOnlyRootFilesystem` is set. The app may fail when it writes to `/tmp`, a cache, or a log directory.
+- **`runAsNonRoot` without `runAsUser`.** The kubelet refuses to start a container whose image runs as root.
+
+These are guesses from the manifest alone. They can't see what the image writes or which user it runs as. Treat them as prompts to check, not predictions.
+
+## Hardened export
+
+`/export` applies these fixes to every container in a workload:
+
+- `runAsNonRoot: true`, with `runAsUser` set to 10001 when it's missing or 0
+- `allowPrivilegeEscalation: false`
+- `privileged: false`
+- `readOnlyRootFilesystem: true`, with an emptyDir mounted at `/tmp` when no writable scratch path exists
+- `capabilities.drop` includes `ALL`
+
+The export keeps comments and formatting, and running it on its own output makes no further changes. Review the output before deploying. The UID and the `/tmp` mount are guesses, and the image may need something different. The export doesn't change image tags or digests.
+
+## Schema validation
+
+`app/validate.py` runs kubeconform in strict mode against Kubernetes 1.30.0. Strict mode rejects unknown fields, so a misspelled key such as `runAsNonRooot` is reported. It doesn't check against a live cluster.
+
+## Tests
+
+Run these from the project root. In PowerShell, set the path first with `$env:PYTHONPATH = "."`.
+
+    python tests/test_consensus.py
+    python tests/test_breakage.py
+    python tests/test_export.py
+    python tests/test_validate.py
+
+`test_validate.py` skips itself if kubeconform isn't on your PATH. The other tests need `pip install -r requirements.txt`.
+
+## Sample manifests
+
+- `samples/vulnerable.yaml`: a Deployment with privileged mode, the `latest` tag, and no probes or resource limits.
+- `samples/hardened.yaml`: the same workload with the fixes applied. It uses the unprivileged nginx image on port 8080. Its image is pinned by digest.
+
+## Known limitations
+
+- Only manifests are supported. Helm charts and GitHub URLs aren't implemented.
+- Only Deployments and other workload kinds are scored. Standalone Services, ConfigMaps, and similar objects aren't.
+- Consensus only covers resources that appear in the manifest. Pods created by a Deployment aren't scored separately.
+- Breakage heuristics are based on the manifest alone.
+- Schema validation needs internet access the first time it runs.
+- Server-side dry-run against a live cluster isn't implemented.
+
+## Roadmap
+
+- Server-side dry-run validation with `kubectl apply --dry-run=server`.
+- Helm chart support, using `helm template`.
+- GitHub URL input, run in an isolated container.
+- Bundled schemas, so validation works offline.
