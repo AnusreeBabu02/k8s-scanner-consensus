@@ -1,6 +1,28 @@
 # K8s Scanner Consensus
 
-Runs several Kubernetes security scanners on one manifest, maps their rules to shared hardening concepts, and reports where the tools agree and disagree. It also flags hardening fixes that may break the app, validates the schema, and exports a hardened copy of the manifest.
+Runs several Kubernetes security scanners on one manifest, maps their rules to shared hardening concepts, and reports where the tools agree and disagree. It also flags hardening fixes that may break the app, validates the schema, and exports a hardened copy of the manifest. A web UI shows the results.
+
+## Quick start
+
+Requires Docker Desktop.
+
+    docker compose up --build
+
+Then open http://localhost:8501, upload `samples/vulnerable.yaml`, and click **Scan**. Click **Export hardened copy** to get a hardened version of the same file.
+
+The first build takes a few minutes. The container downloads Kubernetes schemas from GitHub when validating, so it needs internet access.
+
+## Components
+
+| Service | Port | What it does |
+|---|---|---|
+| `backend` | 8000 | FastAPI app that runs the scanners and the analysis |
+| `ui` | 8501 | Streamlit front end. It calls the backend over the Compose network, so the browser only talks to the UI |
+
+To run the backend alone:
+
+    docker build -t k8s-consensus .
+    docker run --rm -p 8000:8000 k8s-consensus
 
 ## Endpoints
 
@@ -10,19 +32,10 @@ Runs several Kubernetes security scanners on one manifest, maps their rules to s
 | POST | `/export` | Returns a hardened copy of the manifest and the list of changes made |
 | GET | `/health` | Returns `{"status": "ok"}` |
 
-Upload a `.yaml` or `.yml` file as the `manifest` field:
+Upload a `.yaml` or `.yml` file as the `manifest` field. On Windows PowerShell, use `curl.exe`:
 
-    curl -F "manifest=@samples/vulnerable.yaml" http://localhost:8000/scan
-    curl -F "manifest=@samples/vulnerable.yaml" http://localhost:8000/export
-
-On Windows PowerShell, use `curl.exe`.
-
-## Running it
-
-    docker build -t k8s-consensus .
-    docker run --rm -p 8000:8000 k8s-consensus
-
-The container downloads Kubernetes schemas from GitHub when validating, so it needs internet access.
+    curl.exe -F "manifest=@samples/vulnerable.yaml" http://localhost:8000/scan
+    curl.exe -F "manifest=@samples/vulnerable.yaml" http://localhost:8000/export
 
 ## Output
 
@@ -34,6 +47,8 @@ The container downloads Kubernetes schemas from GitHub when validating, so it ne
 - **`consensus`**: per-resource results, described below.
 - **`breakage`**: heuristic warnings about fixes that may break the app.
 - **`validation`**: the schema check from kubeconform.
+
+The UI shows the same information as tables and colored status labels.
 
 ## Consensus and pass rate
 
@@ -53,6 +68,8 @@ A tool only votes on a concept if it has at least one rule mapped to it and ran 
 ## Concept mapping
 
 `rules/concepts.yaml` maps each scanner's rule IDs to shared concepts. To add a check, add the rule ID under the right concept, or add a new concept. Rule IDs were checked against Checkov 3.2 and KubeLinter 0.7.0 output.
+
+Some KubeLinter checks are off by default. `app/scanners/kubelinter.py` enables them with `--include`, so they can vote. Add a check there too if you map it.
 
 ## Breakage heuristics
 
@@ -79,21 +96,29 @@ The export keeps comments and formatting, and running it on its own output makes
 
 `app/validate.py` runs kubeconform in strict mode against Kubernetes 1.30.0. Strict mode rejects unknown fields, so a misspelled key such as `runAsNonRooot` is reported. It doesn't check against a live cluster.
 
+## Sample manifests
+
+- `samples/vulnerable.yaml`: a Deployment with privileged mode, the `latest` tag, and no probes or resource limits.
+- `samples/hardened.yaml`: the same workload with the fixes applied. It uses the unprivileged nginx image on port 8080 and is pinned by digest. Two checks still fail on purpose: `high-uid`, because the image expects UID 101, and the digest is pinned only for the image you pulled.
+
+To check that the hardened sample runs, start it with the same restrictions and open it in a browser:
+
+    docker run --rm -p 8080:8080 --read-only --tmpfs /tmp --tmpfs /var/cache/nginx --tmpfs /var/run --cap-drop ALL --security-opt no-new-privileges nginxinc/nginx-unprivileged@sha256:<your digest>
+
 ## Tests
 
-Run these from the project root. In PowerShell, set the path first with `$env:PYTHONPATH = "."`.
+Run these from the project root, after `pip install -r requirements.txt`. The commands use PowerShell syntax:
 
+    $env:PYTHONPATH = "."
     python tests/test_consensus.py
     python tests/test_breakage.py
     python tests/test_export.py
     python tests/test_validate.py
 
-`test_validate.py` skips itself if kubeconform isn't on your PATH. The other tests need `pip install -r requirements.txt`.
+    $env:PYTHONPATH = ".;ui"
+    python tests/test_ui_client.py
 
-## Sample manifests
-
-- `samples/vulnerable.yaml`: a Deployment with privileged mode, the `latest` tag, and no probes or resource limits.
-- `samples/hardened.yaml`: the same workload with the fixes applied. It uses the unprivileged nginx image on port 8080. Its image is pinned by digest.
+`test_validate.py` skips itself if kubeconform isn't on your PATH. The UI tests cover the HTTP client and table helpers. They don't render the Streamlit page.
 
 ## Known limitations
 
@@ -103,6 +128,7 @@ Run these from the project root. In PowerShell, set the path first with `$env:PY
 - Breakage heuristics are based on the manifest alone.
 - Schema validation needs internet access the first time it runs.
 - Server-side dry-run against a live cluster isn't implemented.
+- The UI isn't covered by rendering tests.
 
 ## Roadmap
 
@@ -110,3 +136,4 @@ Run these from the project root. In PowerShell, set the path first with `$env:PY
 - Helm chart support, using `helm template`.
 - GitHub URL input, run in an isolated container.
 - Bundled schemas, so validation works offline.
+- Rendering tests for the Streamlit UI.
