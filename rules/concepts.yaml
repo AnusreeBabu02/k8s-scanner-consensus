@@ -1,0 +1,75 @@
+# Shared hardening concepts. Each concept lists the rule IDs that each scanner
+# uses for the same underlying check. A tool only votes on a concept if it has
+# at least one rule listed under it.
+#
+# Entries marked "# verify" have not been confirmed against real output yet.
+# Check them with `checkov --list` and `kube-linter checks list` before
+# trusting disagreements on those concepts.
+
+concepts:
+  run-as-non-root:
+    description: Container must not run as root.
+    rules:
+      checkov: [CKV_K8S_23]
+      kubelinter: [run-as-non-root]
+
+  read-only-rootfs:
+    description: Container root filesystem must be read-only.
+    rules:
+      checkov: [CKV_K8S_22]
+      kubelinter: [no-read-only-root-fs]
+
+  no-privilege-escalation:
+    description: allowPrivilegeEscalation must be false.
+    rules:
+      checkov: [CKV_K8S_20]
+      kubelinter: [privilege-escalation-container]
+
+  no-privileged:
+    description: Container must not be privileged.
+    rules:
+      checkov: [CKV_K8S_16]
+      kubelinter: [privileged-container]
+
+  drop-capabilities:
+    description: Container should drop unneeded Linux capabilities.
+    # The tools define this differently. Checkov flags a container that does not
+    # drop NET_RAW even when it sets no capabilities at all. KubeLinter only checks
+    # NET_RAW when the container adds capabilities. So a container with no
+    # capabilities block can show as "disagree" here. That is a real difference
+    # between the tools, not a mapping error.
+    rules:
+      checkov: [CKV_K8S_37, CKV_K8S_28]
+      kubelinter: [drop-net-raw-capability]  
+
+  no-latest-tag:
+    description: Image must use a fixed tag, not latest or an untagged image.
+    rules:
+      checkov: [CKV_K8S_14]
+      kubelinter: [latest-tag]
+
+  no-host-network:
+    description: Pod must not share the host network namespace.
+    rules:
+      checkov: [CKV_K8S_19]  
+      kubelinter: [host-network]  
+
+  seccomp-profile:
+    description: Seccomp profile must be set to a runtime default.
+    rules:
+      checkov: [CKV_K8S_31]
+      kubelinter: []  # no KubeLinter equivalent known
+
+  probes-defined:
+    description: Liveness and readiness probes must be configured.
+    rules:
+      checkov: [CKV_K8S_8, CKV_K8S_9]
+      kubelinter: [no-liveness-probe, no-readiness-probe]  # verify
+
+  resource-limits:
+    description: CPU and memory requests and limits must be set.
+    # KubeLinter checks requests and limits together, while Checkov splits them
+    # into four rules. Disagreements here may reflect that granularity difference.
+    rules:
+      checkov: [CKV_K8S_10, CKV_K8S_11, CKV_K8S_12, CKV_K8S_13]
+      kubelinter: [unset-cpu-requirements, unset-memory-requirements]
